@@ -55,9 +55,9 @@ Si aceptas el riesgo, sigue.
 npm install
 cp .env.example .env
 # llena el .env (ver abajo)
-npm run groups   # escanea el QR y copia los JID de tus grupos
+npm run groups   # pide el código de vinculación y copia los JID de tus grupos
 # pega los JID en el .env
-npm start        # escanea el QR otra vez si hace falta y listo
+npm start        # pide el código otra vez si hace falta y listo
 ```
 
 ## El bot contesta como Gestoría Jomogo, no como Beatriz
@@ -79,9 +79,11 @@ Para conseguirlos:
 npm run groups
 ```
 
-Escanea el QR con el WhatsApp del número del bot (Dispositivos
-vinculados > Vincular un dispositivo). Te imprime todos tus grupos con su
-nombre y su JID. Copia los JID en el `.env`:
+El bot imprime en la consola un CÓDIGO DE VINCULACIÓN de 8 caracteres.
+Escríbelo en el WhatsApp del número del bot: Dispositivos vinculados >
+Vincular un dispositivo > "Vincular con el número de teléfono". El código
+cambia cada 2 minutos: usa siempre el último que salga. Te imprime todos
+tus grupos con su nombre y su JID. Copia los JID en el `.env`:
 
 - `CLIENT_GROUP_JIDS`: grupos de clientes, separados por comas.
 - `PROVIDER_GROUP_JIDS`: grupos de proveedores, separados por comas.
@@ -172,7 +174,7 @@ hoy, o `/cierre 2026-11-24` para otro día.
 ## Si se cierra la sesión
 
 Si el teléfono se desvincula o WhatsApp cierra la sesión, borra la carpeta
-`auth/` y vuelve a correr `npm start` para escanear el QR otra vez.
+`auth/` y vuelve a correr `npm start` para pedir un código nuevo.
 
 ## Costos
 

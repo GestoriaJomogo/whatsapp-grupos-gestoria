@@ -1,7 +1,7 @@
 // Bot de WhatsApp POR GRUPOS para Gestoría Jomogo.
-// Se conecta como dispositivo vinculado a tu WhatsApp (con código QR) y
-// trabaja dentro de los grupos que ya tienes: grupos de clientes y grupos
-// de proveedores. Flujo:
+// Se conecta como dispositivo vinculado a tu WhatsApp (con código de
+// vinculación de 8 caracteres, sin escanear QR) y trabaja dentro de los
+// grupos que ya tienes: grupos de clientes y grupos de proveedores. Flujo:
 //   Grupo de clientes: el cliente pide -> bot registra el pedido (folio)
 //     -> bot lo publica en el grupo del proveedor.
 //   Grupo de proveedores: el proveedor entrega el documento (PDF con el
@@ -14,7 +14,6 @@
 // principal de negocio. Ver README.md.
 const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, downloadMediaMessage } = require('@whiskeysockets/baileys');
 const pino = require('pino');
-const qrcode = require('qrcode-terminal');
 const cron = require('node-cron');
 const fs = require('fs');
 
@@ -316,6 +315,31 @@ async function sendDailySummary() {
   }
 }
 
+// ---------- Vinculación por código (sin QR) ----------
+// Si el número aún no está vinculado, el bot le pide a WhatsApp un código
+// de 8 caracteres y lo imprime en los logs. En el teléfono con ese número:
+// WhatsApp > Dispositivos vinculados > Vincular un dispositivo >
+// "Vincular con el número de teléfono" y se escribe el código.
+// El código cambia cada 2 minutos: siempre se usa el último que salga.
+let pairingTimer = null;
+async function pedirCodigoVinculacion() {
+  try {
+    if (!sock || sock.authState.creds.registered) return false;
+    const code = await sock.requestPairingCode(config.pairPhone);
+    console.log('==============================================');
+    console.log('  CÓDIGO DE VINCULACIÓN: ' + code);
+    console.log('  En el WhatsApp del número de prueba:');
+    console.log('  Dispositivos vinculados > Vincular un dispositivo');
+    console.log('  > Vincular con el número de teléfono');
+    console.log('  (El código cambia cada 2 minutos: usa el último.)');
+    console.log('==============================================');
+    return true;
+  } catch (e) {
+    console.log('No se pudo pedir el código de vinculación:', e && e.message ? e.message : e);
+    return false;
+  }
+}
+
 // ---------- Conexión ----------
 function extraer(msg) {
   let m = msg.message || {};
@@ -378,12 +402,16 @@ async function conectar() {
   sock.ev.on('connection.update', async (update) => {
     const { connection, lastDisconnect, qr } = update;
     if (qr) {
-      console.log('\nEscanea este código QR con el WhatsApp del número del negocio (Dispositivos vinculados > Vincular un dispositivo):\n');
-      qrcode.generate(qr, { small: true });
-      // Guardar el código crudo para poder mostrarlo como imagen si hace falta.
-      try { fs.writeFileSync('./qr.txt', qr); } catch {}
+      // El socket ya está abierto y el servidor espera la vinculación.
+      // En vez del QR, el bot pide un código de 8 caracteres (ver pedirCodigoVinculacion).
+      console.log('Servidor listo para vincular. El código de vinculación aparece abajo en los logs (no hace falta escanear el QR).');
+      if (!pairingTimer) {
+        pedirCodigoVinculacion();
+        pairingTimer = setInterval(pedirCodigoVinculacion, 120000);
+      }
     }
     if (connection === 'open') {
+      if (pairingTimer) { clearInterval(pairingTimer); pairingTimer = null; }
       console.log('Conectado a WhatsApp como dispositivo vinculado.');
       try {
         const participating = await sock.groupFetchAllParticipating();
@@ -401,12 +429,13 @@ async function conectar() {
       }
     }
     if (connection === 'close') {
+      if (pairingTimer) { clearInterval(pairingTimer); pairingTimer = null; }
       const codigo = lastDisconnect?.error?.output?.statusCode;
       console.log('Conexión cerrada, código:', codigo);
       if (codigo === DisconnectReason.loggedOut) {
-        console.log('Sesión cerrada. Borra la carpeta auth y vuelve a escanear el QR.');
+        console.log('Sesión cerrada. Se borra la sesión y el proceso se reinicia para pedir un código nuevo.');
         fs.rmSync(config.sessionDir, { recursive: true, force: true });
-        return;
+        process.exit(1);
       }
       setTimeout(conectar, 5000);
     }

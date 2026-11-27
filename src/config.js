@@ -25,6 +25,9 @@ if (missing.length > 0) {
 module.exports = {
   sessionDir: process.env.SESSION_DIR || './auth',
   adminJid: process.env.ADMIN_JID,
+  // Número que se vincula por código (por defecto, el mismo de ADMIN_JID).
+  // Se puede cambiar con PAIR_PHONE (solo dígitos, con código de país).
+  pairPhone: (process.env.PAIR_PHONE || process.env.ADMIN_JID || '').replace(/\D/g, ''),
   clientGroups: jids(process.env.CLIENT_GROUP_JIDS),
   providerGroups: jids(process.env.PROVIDER_GROUP_JIDS),
   summaryGroup: process.env.SUMMARY_GROUP_JID || '',

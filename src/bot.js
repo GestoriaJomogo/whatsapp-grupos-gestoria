@@ -415,7 +415,10 @@ async function conectar() {
       console.log('Conectado a WhatsApp como dispositivo vinculado.');
       try {
         const participating = await sock.groupFetchAllParticipating();
-        for (const [jid, g] of Object.entries(participating)) nombresGrupos[jid] = g.subject;
+        for (const [jid, g] of Object.entries(participating)) {
+          nombresGrupos[jid] = g.subject;
+          console.log(`Grupo: ${g.subject} — JID: ${jid}`);
+        }
         console.log(`Grupos detectados: ${Object.keys(participating).length}`);
       } catch (e) {
         console.error('No pude listar los grupos:', e.message);

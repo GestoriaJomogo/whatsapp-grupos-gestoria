@@ -178,4 +178,29 @@ function noteUnknownSticker(sha) {
   return true;
 }
 
-module.exports = { createRequest, getRequest, setEstado, listRequests, getSession, setSession, dayISO, addIdcif, findIdcifByMsgId, assignHeartByMsgId, assignHeartByCurp, assignHeartToLatest, markIdcifFailed, listIdcif, setTally, getTally, noteUnknownSticker };
+// Limpia los pedidos, sesiones y solicitudes IDCIF creados por el propio
+// bot (cuando se contestaba a sí mismo). Un cliente real nunca tiene el
+// JID del bot, así que esto solo borra basura del bucle; los pedidos
+// entregados no se tocan.
+function limpiarCreadosPorBot(jid) {
+  const db = load();
+  let n = 0;
+  // Del bot: su propio JID, o el JID del grupo (cuando el mensaje propio
+  // no trae participante). Un cliente real siempre trae su JID personal.
+  const esDelBot = (s) => s === jid || (s && s.endsWith('@g.us'));
+  db.requests = (db.requests || []).filter((r) => {
+    if (esDelBot(r.clienteJid) && r.estado !== 'entregado') { n++; return false; }
+    return true;
+  });
+  for (const k of Object.keys(db.sessions || {})) {
+    const sender = k.split('|')[1] || '';
+    if (esDelBot(sender)) delete db.sessions[k];
+  }
+  const antes = (db.idcif || []).length;
+  db.idcif = (db.idcif || []).filter((e) => !esDelBot(e.senderJid));
+  n += antes - db.idcif.length;
+  save(db);
+  return n;
+}
+
+module.exports = { createRequest, getRequest, setEstado, listRequests, getSession, setSession, dayISO, addIdcif, findIdcifByMsgId, assignHeartByMsgId, assignHeartByCurp, assignHeartToLatest, markIdcifFailed, listIdcif, setTally, getTally, noteUnknownSticker, limpiarCreadosPorBot };

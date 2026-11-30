@@ -28,6 +28,7 @@ const { buildCierre, dayISO } = require('./cierre');
 
 let sock = null;
 const nombresGrupos = {}; // jid -> nombre (se llena al conectar)
+const vistos = new Set(); // ids de mensajes ya procesados (evita duplicados)
 
 async function nombreGrupo(jid) {
   if (!jid || !jid.endsWith('@g.us')) return jid;
@@ -104,7 +105,7 @@ async function handleClientGroup(remoteJid, sender, senderName, text, msg) {
     const elegido = porPalabra || porNumero;
     if (!elegido) return; // no es un pedido: el bot no interrumpe el grupo
     store.setSession(key, { step: 'dato', tramiteId: elegido.id, tramiteNombre: elegido.nombre, datos: {}, idx: 0, grupoJid: remoteJid });
-    await enviar(remoteJid, `Perfecto, ${elegido.nombre}.\n\n@${sender.split('@')[0]} ¿me pasas tu ${elegido.datos[0].label}, por favor?`, msg);
+    await enviar(remoteJid, `Perfecto, ${elegido.nombre}.\n\n¿Me pasas tu ${elegido.datos[0].label}, por favor?`, msg);
     return;
   }
 
@@ -115,7 +116,7 @@ async function handleClientGroup(remoteJid, sender, senderName, text, msg) {
       return;
     }
     store.setSession(key, { ...session, step: 'dato', tramiteId: elegido.id, tramiteNombre: elegido.nombre, datos: {}, idx: 0 });
-    await enviar(remoteJid, `Perfecto, ${elegido.nombre}.\n\n@${sender.split('@')[0]} ¿me pasas tu ${elegido.datos[0].label}, por favor?`, msg);
+    await enviar(remoteJid, `Perfecto, ${elegido.nombre}.\n\n¿Me pasas tu ${elegido.datos[0].label}, por favor?`, msg);
     return;
   }
 
@@ -224,6 +225,7 @@ async function handleProviderGroup(remoteJid, sender, text, msg, media, reaction
   const { req, como } = findOrder({ text, filename: media?.filename });
   if (!req) {
     if (media) {
+      console.log('Documento sin folio en el grupo del proveedor:', media.filename || 'sin nombre', '| texto:', (text || '').slice(0, 80));
       await enviar(remoteJid, 'Recibí un documento pero no encontré a qué pedido corresponde. Por favor mándenlo con el folio (por ejemplo: 20261125-001) en el mensaje o en el nombre del archivo.', msg);
       await avisarAdmin(`En el grupo del proveedor llegó un documento sin folio ni CURP reconocible.\nArchivo: ${media.filename || 'sin nombre'}\nTexto: ${text || ''}`);
     }
@@ -247,6 +249,7 @@ async function handleProviderGroup(remoteJid, sender, text, msg, media, reaction
     fileName: media.filename || 'documento.pdf',
     caption: `Tu ${req.tramiteNombre} ya está listo (folio ${req.folio}). ¡Gracias!`,
   });
+  console.log('Entregado en automático: folio', req.folio, 'al grupo del cliente.');
   store.setEstado(req.folio, 'entregado');
   await enviar(remoteJid, `Recibido el ${req.tramiteNombre} (folio ${req.folio}, por ${como}). Ya se entregó en el grupo del cliente. ¡Gracias!`, msg);
   await avisarAdmin(`Entregado en automático: folio ${req.folio} — ${req.tramiteNombre} — ${req.clienteNombre}.`);
@@ -364,15 +367,36 @@ function extraer(msg) {
   return { text, media, reaction: null };
 }
 
-async function onMessages({ messages }) {
+async function onMessages({ messages, type }) {
+  // Al reconectar, Baileys reenvía el historial ('append'): sin este filtro
+  // el bot reprocesaría pedidos viejos y los mandaría otra vez.
+  if (type && type !== 'notify') return;
   for (const msg of messages) {
     try {
       if (!msg.message) continue;
+      // Baileys puede entregar el mismo mensaje dos veces: se procesa una sola vez.
+      if (vistos.has(msg.key.id)) continue;
+      vistos.add(msg.key.id);
+      if (vistos.size > 2000) vistos.delete(vistos.values().next().value);
       const remoteJid = msg.key.remoteJid;
       const esGrupo = remoteJid.endsWith('@g.us');
       const sender = msg.key.participant || remoteJid;
       const senderName = msg.pushName || sender;
       const { text, media, reaction } = extraer(msg);
+      const t = (text || '').trim();
+      // Ignorar los mensajes del propio bot: sus textos contienen la palabra
+      // del trámite y el folio, así que si los procesa se contesta a sí mismo
+      // y reenvía todo muchas veces. Solo se atienden los comandos /
+      // enviados desde el número del bot.
+      if (msg.key.fromMe) {
+        if (t.startsWith('/')) await handleAdminCommand(remoteJid, t, msg);
+        continue;
+      }
+      // Registro corto para diagnosticar desde los logs (usa solo el nombre
+      // ya guardado del grupo, sin pedir datos a WhatsApp).
+      if (esGrupo) {
+        console.log('Mensaje en', nombresGrupos[remoteJid] || remoteJid, '| de:', senderName, '|', (text || '').slice(0, 80), media ? (media.sticker ? '| sticker' : '| archivo: ' + (media.filename || 'imagen')) : '');
+      }
 
       if (!esGrupo) {
         // Chat 1 a 1: solo comandos de la admin; el trabajo es en grupos.
@@ -422,6 +446,14 @@ async function conectar() {
         console.log(`Grupos detectados: ${Object.keys(participating).length}`);
       } catch (e) {
         console.error('No pude listar los grupos:', e.message);
+      }
+      // Limpieza: borrar los pedidos y solicitudes IDCIF que el propio bot
+      // creó cuando se contestaba a sí mismo (antes de la corrección).
+      try {
+        const limpiados = store.limpiarCreadosPorBot(config.adminJid);
+        if (limpiados > 0) console.log('Limpieza: se borraron', limpiados, 'pedidos/solicitudes creados por el propio bot.');
+      } catch (e) {
+        console.error('No pude limpiar los pedidos del bot:', e.message);
       }
       if (!globalThis.__cronIniciado) {
         globalThis.__cronIniciado = true;
